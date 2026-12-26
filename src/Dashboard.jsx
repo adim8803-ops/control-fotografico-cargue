@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 
-const BUCKET = 'fotos-cargue';
+const BUCKET = 'Fotos-cargue';
 
 const PHOTO_TYPES = [
   { value: 'empty', label: 'Vehículo vacío' },
