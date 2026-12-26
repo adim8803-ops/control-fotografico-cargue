@@ -4,8 +4,14 @@ import { supabase } from './supabase';
 
 export default function Dashboard({ user, profile }) {
   const [orders, setOrders] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+
   const [loading, setLoading] = useState(true);
+  const [loadingProducts, setLoadingProducts] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -16,6 +22,8 @@ export default function Dashboard({ user, profile }) {
     vehicle_empty: 'true',
     observations: ''
   });
+
+  const [productName, setProductName] = useState('');
 
   async function loadOrders() {
     setLoading(true);
@@ -39,6 +47,35 @@ export default function Dashboard({ user, profile }) {
     loadOrders();
   }, []);
 
+  async function loadProducts(orderId) {
+    setLoadingProducts(true);
+    setError('');
+
+    const { data, error } = await supabase
+      .from('products')
+      .select('*')
+      .eq('order_id', orderId)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      setError('No fue posible cargar los productos: ' + error.message);
+      setProducts([]);
+    } else {
+      setProducts(data || []);
+    }
+
+    setLoadingProducts(false);
+  }
+
+  function selectOrder(order) {
+    setSelectedOrder(order);
+    setProducts([]);
+    setProductName('');
+    setMessage('');
+    setError('');
+    loadProducts(order.id);
+  }
+
   function updateForm(e) {
     const { name, value } = e.target;
 
@@ -55,7 +92,7 @@ export default function Dashboard({ user, profile }) {
     setMessage('');
     setError('');
 
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('load_orders')
       .insert({
         order_number: form.order_number.trim(),
@@ -66,14 +103,11 @@ export default function Dashboard({ user, profile }) {
         observations: form.observations.trim(),
         status: 'draft',
         created_by: user.id
-      })
-      .select()
-      .single();
+      });
 
     setSaving(false);
 
     if (error) {
-      console.error('Error creando orden:', error);
       setError('No fue posible guardar la orden: ' + error.message);
       return;
     }
@@ -89,6 +123,43 @@ export default function Dashboard({ user, profile }) {
     });
 
     await loadOrders();
+  }
+
+  async function createProduct(e) {
+    e.preventDefault();
+
+    if (!selectedOrder) {
+      setError('Primero selecciona una orden de cargue.');
+      return;
+    }
+
+    if (!productName.trim()) {
+      setError('Escribe el nombre del producto.');
+      return;
+    }
+
+    setSavingProduct(true);
+    setMessage('');
+    setError('');
+
+    const { error } = await supabase
+      .from('products')
+      .insert({
+        order_id: selectedOrder.id,
+        product_name: productName.trim()
+      });
+
+    setSavingProduct(false);
+
+    if (error) {
+      setError('No fue posible guardar el producto: ' + error.message);
+      return;
+    }
+
+    setMessage('¡Producto agregado correctamente!');
+    setProductName('');
+
+    await loadProducts(selectedOrder.id);
   }
 
   async function logout() {
@@ -188,9 +259,6 @@ export default function Dashboard({ user, profile }) {
             {saving ? 'Guardando...' : 'Guardar orden de cargue'}
           </button>
         </form>
-
-        {message && <p>{message}</p>}
-        {error && <p className="error-message">{error}</p>}
       </section>
 
       <section className="orders-section">
@@ -211,8 +279,8 @@ export default function Dashboard({ user, profile }) {
                   <th>Orden</th>
                   <th>Fecha</th>
                   <th>Placa</th>
-                  <th>Vehículo vacío</th>
                   <th>Estado</th>
+                  <th>Productos</th>
                 </tr>
               </thead>
 
@@ -222,11 +290,18 @@ export default function Dashboard({ user, profile }) {
                     <td>{order.order_number}</td>
                     <td>{order.load_date}</td>
                     <td>{order.plate}</td>
-                    <td>{order.vehicle_empty ? 'Sí' : 'No'}</td>
                     <td>
                       {order.status === 'draft'
                         ? 'Borrador'
                         : 'Finalizada'}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        onClick={() => selectOrder(order)}
+                      >
+                        Seleccionar
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -235,6 +310,74 @@ export default function Dashboard({ user, profile }) {
           </div>
         )}
       </section>
+
+      {selectedOrder && (
+        <section className="orders-section">
+          <h2>Productos de la orden {selectedOrder.order_number}</h2>
+
+          <form onSubmit={createProduct} className="order-form">
+            <label>Nombre del producto</label>
+
+            <input
+              value={productName}
+              onChange={e => setProductName(e.target.value)}
+              placeholder="Ejemplo: Fertilizante KCL"
+              required
+            />
+
+            <button type="submit" disabled={savingProduct}>
+              {savingProduct ? 'Guardando...' : 'Agregar producto'}
+            </button>
+          </form>
+
+          <h3>Productos registrados</h3>
+
+          {loadingProducts ? (
+            <p>Cargando productos...</p>
+          ) : products.length === 0 ? (
+            <p>Esta orden todavía no tiene productos.</p>
+          ) : (
+            <div className="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th>Fecha de registro</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {products.map(product => (
+                    <tr key={product.id}>
+                      <td>{product.product_name}</td>
+                      <td>
+                        {product.created_at
+                          ? new Date(product.created_at).toLocaleString('es-CO')
+                          : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedOrder(null);
+              setProducts([]);
+              setError('');
+              setMessage('');
+            }}
+          >
+            Cerrar productos
+          </button>
+        </section>
+      )}
+
+      {message && <p>{message}</p>}
+      {error && <p className="error-message">{error}</p>}
     </main>
   );
 }
