@@ -19,6 +19,11 @@ export default function Dashboard({ user, profile }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  // Filtros del historial
+  const [searchTerm, setSearchTerm] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
   const [form, setForm] = useState({
     order_number: '',
     load_date: new Date().toISOString().slice(0, 10),
@@ -30,6 +35,23 @@ export default function Dashboard({ user, profile }) {
   const isAdmin = profile?.role === 'admin';
   const isLocked =
     selectedOrder?.status === 'finalized' && !isAdmin;
+
+  const filteredOrders = orders.filter((order) => {
+    const search = searchTerm.trim().toLowerCase();
+
+    const matchesSearch =
+      !search ||
+      order.order_number?.toLowerCase().includes(search) ||
+      order.plate?.toLowerCase().includes(search);
+
+    const matchesDate =
+      !dateFilter || order.load_date === dateFilter;
+
+    const matchesStatus =
+      statusFilter === 'all' || order.status === statusFilter;
+
+    return matchesSearch && matchesDate && matchesStatus;
+  });
 
   async function loadOrders() {
     const { data, error } = await supabase
@@ -378,10 +400,59 @@ export default function Dashboard({ user, profile }) {
       </section>
 
       <section className="orders-section">
-        <h2>Órdenes de cargue registradas</h2>
+        <h2>Historial de órdenes</h2>
+        <p>Busca y consulta las inspecciones registradas.</p>
 
-        {orders.length === 0 ? (
-          <p>No hay órdenes registradas.</p>
+        <div className="history-filters">
+          <label>
+            Buscar por orden o placa
+            <input
+              type="search"
+              placeholder="Ejemplo: 12345 o ABC123"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+          </label>
+
+          <label>
+            Filtrar por fecha
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+            />
+          </label>
+
+          <label>
+            Estado de la orden
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="all">Todas las órdenes</option>
+              <option value="draft">Abiertas</option>
+              <option value="finalized">Finalizadas</option>
+            </select>
+          </label>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearchTerm('');
+              setDateFilter('');
+              setStatusFilter('all');
+            }}
+          >
+            Limpiar filtros
+          </button>
+        </div>
+
+        <p>
+          Órdenes encontradas: <strong>{filteredOrders.length}</strong>
+        </p>
+
+        {filteredOrders.length === 0 ? (
+          <p>No se encontraron órdenes con esos filtros.</p>
         ) : (
           <div className="table-container">
             <table>
@@ -395,7 +466,7 @@ export default function Dashboard({ user, profile }) {
                 </tr>
               </thead>
               <tbody>
-                {orders.map((order) => (
+                {filteredOrders.map((order) => (
                   <tr key={order.id}>
                     <td>{order.order_number}</td>
                     <td>{order.load_date}</td>
