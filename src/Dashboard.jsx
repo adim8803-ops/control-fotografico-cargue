@@ -19,7 +19,6 @@ export default function Dashboard({ user, profile }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  // Filtros del historial
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -301,6 +300,247 @@ export default function Dashboard({ user, profile }) {
     setMessage('La orden fue reabierta correctamente.');
   }
 
+  // Generar informe listo para imprimir o guardar como PDF
+  function generatePDF() {
+    if (!selectedOrder) return;
+
+    const printWindow = window.open('', '_blank');
+
+    if (!printWindow) {
+      setError('El navegador bloqueó la ventana. Permite las ventanas emergentes para esta página.');
+      return;
+    }
+
+    const escapeHTML = (value) =>
+      String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[character]);
+
+    const status =
+      selectedOrder.status === 'finalized' ? 'FINALIZADA' : 'ABIERTA';
+
+    const photoSections = PHOTO_TYPES.map((type) => {
+      const categoryPhotos = photos.filter(
+        (photo) => photo.photo_type === type.value
+      );
+
+      const photoHTML = categoryPhotos.length
+        ? categoryPhotos.map((photo) => `
+            <div class="photo">
+              ${
+                photo.imageUrl
+                  ? `<img src="${escapeHTML(photo.imageUrl)}" alt="${escapeHTML(type.label)}">`
+                  : '<p>Imagen no disponible</p>'
+              }
+              <p>${escapeHTML(photo.original_filename || 'Fotografía')}</p>
+            </div>
+          `).join('')
+        : '<p class="empty">No hay fotografías en esta categoría.</p>';
+
+      return `
+        <section class="category">
+          <h2>${escapeHTML(type.label)}</h2>
+          <div class="photos">${photoHTML}</div>
+        </section>
+      `;
+    }).join('');
+
+    const html = `
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8">
+        <title>Informe de cargue ${escapeHTML(selectedOrder.order_number)}</title>
+        <style>
+          @page {
+            size: A4;
+            margin: 15mm;
+          }
+
+          body {
+            font-family: Arial, sans-serif;
+            color: #222;
+            margin: 0;
+            font-size: 12px;
+          }
+
+          header {
+            background: #123047;
+            color: white;
+            padding: 20px;
+            margin-bottom: 20px;
+          }
+
+          header h1 {
+            margin: 0 0 8px;
+            font-size: 22px;
+          }
+
+          h2 {
+            color: #123047;
+            border-bottom: 2px solid #123047;
+            padding-bottom: 7px;
+            margin-top: 24px;
+          }
+
+          .details {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin: 18px 0;
+          }
+
+          .detail {
+            border: 1px solid #ddd;
+            padding: 10px;
+            border-radius: 4px;
+          }
+
+          .detail strong {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+          }
+
+          .category {
+            page-break-inside: auto;
+          }
+
+          .photos {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+          }
+
+          .photo {
+            border: 1px solid #ddd;
+            padding: 8px;
+            text-align: center;
+            page-break-inside: avoid;
+          }
+
+          .photo img {
+            max-width: 100%;
+            max-height: 330px;
+            object-fit: contain;
+          }
+
+          .photo p {
+            overflow-wrap: anywhere;
+            font-size: 10px;
+          }
+
+          .empty {
+            color: #777;
+          }
+
+          footer {
+            margin-top: 30px;
+            border-top: 1px solid #ddd;
+            padding-top: 10px;
+            font-size: 10px;
+            color: #666;
+          }
+
+          @media print {
+            header {
+              print-color-adjust: exact;
+              -webkit-print-color-adjust: exact;
+            }
+          }
+        </style>
+      </head>
+
+      <body>
+        <header>
+          <h1>CONTROL FOTOGRÁFICO DE CARGUE</h1>
+          <div>Informe de inspección</div>
+        </header>
+
+        <h2>Datos de la orden</h2>
+
+        <div class="details">
+          <div class="detail">
+            <strong>Número de orden</strong>
+            ${escapeHTML(selectedOrder.order_number)}
+          </div>
+
+          <div class="detail">
+            <strong>Fecha de cargue</strong>
+            ${escapeHTML(selectedOrder.load_date)}
+          </div>
+
+          <div class="detail">
+            <strong>Placa del vehículo</strong>
+            ${escapeHTML(selectedOrder.plate)}
+          </div>
+
+          <div class="detail">
+            <strong>Vehículo vacío</strong>
+            ${selectedOrder.vehicle_empty ? 'Sí' : 'No'}
+          </div>
+
+          <div class="detail">
+            <strong>Inspector</strong>
+            ${escapeHTML(profile?.full_name || user.email)}
+          </div>
+
+          <div class="detail">
+            <strong>Estado de la inspección</strong>
+            ${status}
+          </div>
+
+          <div class="detail">
+            <strong>Fecha y hora de finalización</strong>
+            ${
+              selectedOrder.finalized_at
+                ? escapeHTML(new Date(selectedOrder.finalized_at).toLocaleString('es-CO'))
+                : 'Pendiente'
+            }
+          </div>
+        </div>
+
+        <h2>Observaciones</h2>
+        <p>${escapeHTML(selectedOrder.observations || 'Sin observaciones')}</p>
+
+        <h2>Registro fotográfico</h2>
+        ${photoSections}
+
+        <footer>
+          Control Fotográfico de Cargue - Informe generado el
+          ${escapeHTML(new Date().toLocaleString('es-CO'))}
+        </footer>
+
+        <script>
+          window.onload = async function() {
+            const images = Array.from(document.images);
+
+            await Promise.all(images.map((img) => {
+              if (img.complete) return Promise.resolve();
+
+              return new Promise((resolve) => {
+                img.onload = resolve;
+                img.onerror = resolve;
+                setTimeout(resolve, 10000);
+              });
+            }));
+
+            setTimeout(() => window.print(), 500);
+          };
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+  }
+
   async function logout() {
     await supabase.auth.signOut();
   }
@@ -561,6 +801,10 @@ export default function Dashboard({ user, profile }) {
           })}
 
           {uploading && <p>Subiendo fotografías...</p>}
+
+          <button type="button" onClick={generatePDF}>
+            Generar informe PDF
+          </button>
 
           {selectedOrder.status === 'draft' && (
             <div className="finalize-section">
