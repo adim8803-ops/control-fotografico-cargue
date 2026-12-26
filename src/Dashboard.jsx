@@ -27,7 +27,7 @@ export default function Dashboard({ user, profile }) {
       .order('created_at', { ascending: false });
 
     if (error) {
-      setError(error.message);
+      setError('No fue posible cargar las órdenes: ' + error.message);
     } else {
       setOrders(data || []);
     }
@@ -41,6 +41,7 @@ export default function Dashboard({ user, profile }) {
 
   function updateForm(e) {
     const { name, value } = e.target;
+
     setForm(previous => ({
       ...previous,
       [name]: value
@@ -49,11 +50,12 @@ export default function Dashboard({ user, profile }) {
 
   async function createOrder(e) {
     e.preventDefault();
+
     setSaving(true);
     setMessage('');
     setError('');
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('load_orders')
       .insert({
         order_number: form.order_number.trim(),
@@ -62,13 +64,16 @@ export default function Dashboard({ user, profile }) {
         vehicle_empty: form.vehicle_empty === 'true',
         inspector_id: user.id,
         observations: form.observations.trim(),
-        status: 'open',
+        status: 'draft',
         created_by: user.id
-      });
+      })
+      .select()
+      .single();
 
     setSaving(false);
 
     if (error) {
+      console.error('Error creando orden:', error);
       setError('No fue posible guardar la orden: ' + error.message);
       return;
     }
@@ -115,9 +120,9 @@ export default function Dashboard({ user, profile }) {
         </article>
 
         <article className="stat-card">
-          <span>Abiertas</span>
+          <span>En borrador</span>
           <strong>
-            {orders.filter(order => order.status === 'open').length}
+            {orders.filter(order => order.status === 'draft').length}
           </strong>
         </article>
 
@@ -210,6 +215,7 @@ export default function Dashboard({ user, profile }) {
                   <th>Estado</th>
                 </tr>
               </thead>
+
               <tbody>
                 {orders.map(order => (
                   <tr key={order.id}>
@@ -217,7 +223,11 @@ export default function Dashboard({ user, profile }) {
                     <td>{order.load_date}</td>
                     <td>{order.plate}</td>
                     <td>{order.vehicle_empty ? 'Sí' : 'No'}</td>
-                    <td>{order.status === 'open' ? 'Abierta' : 'Finalizada'}</td>
+                    <td>
+                      {order.status === 'draft'
+                        ? 'Borrador'
+                        : 'Finalizada'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
