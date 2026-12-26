@@ -14,22 +14,16 @@ export default function Dashboard({ user, profile }) {
   const [orders, setOrders] = useState([]);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [photos, setPhotos] = useState([]);
-  const [photoUrls, setPhotoUrls] = useState({});
-  const [photoType, setPhotoType] = useState('empty');
-
   const [loading, setLoading] = useState(true);
-  const [loadingPhotos, setLoadingPhotos] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const [form, setForm] = useState({
     order_number: '',
-    load_date: new Date().toLocaleDateString('en-CA'),
+    load_date: new Date().toISOString().slice(0, 10),
     plate: '',
-    vehicle_empty: 'true',
+    vehicle_empty: true,
     observations: ''
   });
 
@@ -38,9 +32,6 @@ export default function Dashboard({ user, profile }) {
     selectedOrder?.status === 'finalized' && !isAdmin;
 
   async function loadOrders() {
-    setLoading(true);
-    setError('');
-
     const { data, error } = await supabase
       .from('load_orders')
       .select('*')
@@ -48,81 +39,13 @@ export default function Dashboard({ user, profile }) {
 
     if (error) {
       setError('No fue posible cargar las órdenes: ' + error.message);
-    } else {
-      setOrders(data || []);
-    }
-
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    loadOrders();
-  }, []);
-
-  function updateForm(e) {
-    const { name, value } = e.target;
-
-    setForm(previous => ({
-      ...previous,
-      [name]: value
-    }));
-  }
-
-  async function createOrder(e) {
-    e.preventDefault();
-
-    setSaving(true);
-    setMessage('');
-    setError('');
-
-    const { error } = await supabase
-      .from('load_orders')
-      .insert({
-        order_number: form.order_number.trim(),
-        load_date: form.load_date,
-        plate: form.plate.trim().toUpperCase(),
-        vehicle_empty: form.vehicle_empty === 'true',
-        inspector_id: user.id,
-        observations: form.observations.trim(),
-        status: 'draft',
-        created_by: user.id
-      });
-
-    setSaving(false);
-
-    if (error) {
-      setError('No fue posible guardar la orden: ' + error.message);
       return;
     }
 
-    setMessage('¡Orden de cargue creada correctamente!');
-
-    setForm({
-      order_number: '',
-      load_date: new Date().toLocaleDateString('en-CA'),
-      plate: '',
-      vehicle_empty: 'true',
-      observations: ''
-    });
-
-    await loadOrders();
-  }
-
-  async function selectOrder(order) {
-    setSelectedOrder(order);
-    setPhotos([]);
-    setPhotoUrls({});
-    setPhotoType('empty');
-    setMessage('');
-    setError('');
-
-    await loadPhotos(order.id);
+    setOrders(data || []);
   }
 
   async function loadPhotos(orderId) {
-    setLoadingPhotos(true);
-    setError('');
-
     const { data, error } = await supabase
       .from('photos')
       .select('*')
@@ -130,75 +53,116 @@ export default function Dashboard({ user, profile }) {
       .order('created_at', { ascending: true });
 
     if (error) {
-      setError('No fue posible consultar las fotografías: ' + error.message);
-      setLoadingPhotos(false);
+      setError('No fue posible cargar las fotografías: ' + error.message);
       return;
     }
 
-    const photoList = data || [];
-    setPhotos(photoList);
-
-    const urls = {};
-
-    for (const photo of photoList) {
-      const { data: signedData, error: signedError } =
-        await supabase.storage
+    const photosWithUrls = await Promise.all(
+      (data || []).map(async (photo) => {
+        const { data: signedData } = await supabase.storage
           .from(BUCKET)
           .createSignedUrl(photo.storage_path, 3600);
 
-      if (!signedError && signedData) {
-        urls[photo.id] = signedData.signedUrl;
-      }
-    }
+        return {
+          ...photo,
+          imageUrl: signedData?.signedUrl || ''
+        };
+      })
+    );
 
-    setPhotoUrls(urls);
-    setLoadingPhotos(false);
+    setPhotos(photosWithUrls);
   }
 
-  async function uploadPhotos(event) {
-    const files = Array.from(event.target.files || []);
-    event.target.value = '';
+  useEffect(() => {
+    async function initialize() {
+      await loadOrders();
+      setLoading(false);
+    }
 
-    if (!selectedOrder || files.length === 0) return;
+    initialize();
+  }, []);
 
-    if (isLocked) {
-      setError('Esta orden está finalizada y no permite modificaciones.');
+  async function createOrder(event) {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+
+    if (!form.order_number.trim() || !form.plate.trim()) {
+      setError('Completa el número de orden y la placa.');
       return;
     }
 
-    const validTypes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp'
-    ];
+    const { data, error } = await supabase
+      .from('load_orders')
+      .insert({
+        order_number: form.order_number.trim(),
+        load_date: form.load_date,
+        plate: form.plate.trim().toUpperCase(),
+        vehicle_empty: form.vehicle_empty,
+        inspector_id: user.id,
+        observations: form.observations,
+        status: 'draft',
+        created_by: user.id
+      })
+      .select()
+      .single();
 
-    for (const file of files) {
-      if (!validTypes.includes(file.type)) {
-        setError('Solo se permiten fotografías JPG, PNG o WEBP.');
-        return;
-      }
+    if (error) {
+      setError('No fue posible crear la orden: ' + error.message);
+      return;
+    }
 
-      if (file.size > 10 * 1024 * 1024) {
-        setError('Cada fotografía debe pesar máximo 10 MB.');
-        return;
-      }
+    setForm({
+      order_number: '',
+      load_date: new Date().toISOString().slice(0, 10),
+      plate: '',
+      vehicle_empty: true,
+      observations: ''
+    });
+
+    setMessage('¡Orden de cargue creada correctamente!');
+    await loadOrders();
+    setSelectedOrder(data);
+    setPhotos([]);
+  }
+
+  async function selectOrder(order) {
+    setSelectedOrder(order);
+    setPhotos([]);
+    setError('');
+    setMessage('');
+    await loadPhotos(order.id);
+  }
+
+  async function uploadPhotos(event, photoType) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+
+    if (!files.length || !selectedOrder) return;
+
+    if (isLocked) {
+      setError('Esta orden está finalizada y no se puede modificar.');
+      return;
     }
 
     setUploading(true);
-    setMessage('');
     setError('');
-
-    let uploadedCount = 0;
+    setMessage('');
 
     for (const file of files) {
-      const cleanName = file.name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        setError('Solo se permiten fotografías JPG, PNG o WEBP.');
+        continue;
+      }
 
+      if (file.size > 10 * 1024 * 1024) {
+        setError('La fotografía ' + file.name + ' supera el límite de 10 MB.');
+        continue;
+      }
+
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const uniqueName =
-        `${Date.now()}-${crypto.randomUUID()}-${cleanName}`;
-
+        Date.now() + '_' + crypto.randomUUID() + '_' + safeName;
       const storagePath = `${selectedOrder.id}/${uniqueName}`;
 
       const { error: uploadError } = await supabase.storage
@@ -209,10 +173,8 @@ export default function Dashboard({ user, profile }) {
         });
 
       if (uploadError) {
-        setError(
-          'Error al subir la fotografía: ' + uploadError.message
-        );
-        break;
+        setError('Error al subir la fotografía: ' + uploadError.message);
+        continue;
       }
 
       const { error: insertError } = await supabase
@@ -227,39 +189,106 @@ export default function Dashboard({ user, profile }) {
         });
 
       if (insertError) {
-        await supabase.storage
-          .from(BUCKET)
-          .remove([storagePath]);
-
-        setError(
-          'La fotografía se subió, pero no se pudo registrar: ' +
-          insertError.message
-        );
-        break;
+        await supabase.storage.from(BUCKET).remove([storagePath]);
+        setError('Error al guardar los datos de la fotografía: ' + insertError.message);
+        continue;
       }
 
-      uploadedCount++;
+      setMessage('¡Fotografía guardada correctamente!');
     }
 
+    await loadPhotos(selectedOrder.id);
     setUploading(false);
+  }
 
-    if (uploadedCount > 0) {
-      setMessage(
-        uploadedCount === 1
-          ? '¡Fotografía guardada correctamente!'
-          : `¡Se guardaron ${uploadedCount} fotografías correctamente!`
+  async function finalizeOrder() {
+    if (!selectedOrder) return;
+
+    const missing = PHOTO_TYPES.filter(
+      (type) => !photos.some((photo) => photo.photo_type === type.value)
+    );
+
+    if (missing.length > 0) {
+      setError(
+        'No puedes finalizar la inspección. Faltan fotografías en: ' +
+        missing.map((item) => item.label).join(', ')
       );
-
-      await loadPhotos(selectedOrder.id);
+      setMessage('');
+      return;
     }
+
+    const confirmed = window.confirm(
+      '¿Deseas finalizar esta inspección? Después de finalizar, el inspector no podrá modificarla.'
+    );
+
+    if (!confirmed) return;
+
+    setError('');
+    setMessage('');
+
+    const { data, error } = await supabase
+      .from('load_orders')
+      .update({
+        status: 'finalized',
+        finalized_at: new Date().toISOString()
+      })
+      .eq('id', selectedOrder.id)
+      .select()
+      .single();
+
+    if (error) {
+      setError('No fue posible finalizar la orden: ' + error.message);
+      return;
+    }
+
+    setSelectedOrder(data);
+    await loadOrders();
+    setMessage('¡Inspección finalizada correctamente!');
+  }
+
+  async function reopenOrder() {
+    if (!selectedOrder || !isAdmin) return;
+
+    const confirmed = window.confirm(
+      '¿Deseas reabrir esta orden? El inspector podrá volver a modificarla.'
+    );
+
+    if (!confirmed) return;
+
+    setError('');
+    setMessage('');
+
+    const { data, error } = await supabase
+      .from('load_orders')
+      .update({
+        status: 'draft',
+        finalized_at: null
+      })
+      .eq('id', selectedOrder.id)
+      .select()
+      .single();
+
+    if (error) {
+      setError('No fue posible reabrir la orden: ' + error.message);
+      return;
+    }
+
+    setSelectedOrder(data);
+    await loadOrders();
+    await loadPhotos(data.id);
+    setMessage('La orden fue reabierta correctamente.');
   }
 
   async function logout() {
     await supabase.auth.signOut();
   }
 
-  function countPhotos(type) {
-    return photos.filter(photo => photo.photo_type === type).length;
+  const pendingCategories = PHOTO_TYPES.filter(
+    (type) => !photos.some((photo) => photo.photo_type === type.value)
+  );
+
+  if (loading) {
+    return <div className="dashboard"><p>Cargando aplicación...</p></div>;
   }
 
   return (
@@ -267,110 +296,92 @@ export default function Dashboard({ user, profile }) {
       <header className="topbar">
         <div>
           <h1>Control Fotográfico de Cargue</h1>
-          <p>Panel de control de operaciones</p>
+          <p>{profile?.full_name || user.email}</p>
+          <small>{isAdmin ? 'Administrador' : 'Inspector'}</small>
         </div>
-
         <button className="logout-button" onClick={logout}>
           Cerrar sesión
         </button>
       </header>
 
-      <section className="welcome-card">
-        <h2>
-          Bienvenido, {profile?.full_name || user.email}
-        </h2>
-        <p>Rol: {profile?.role || 'Usuario'}</p>
-      </section>
+      {error && <div className="error-message">{error}</div>}
+      {message && <div className="success-message">{message}</div>}
 
       <section className="stats-grid">
         <article className="stat-card">
-          <span>Órdenes registradas</span>
+          <h3>Total de órdenes</h3>
           <strong>{orders.length}</strong>
         </article>
-
         <article className="stat-card">
-          <span>En borrador</span>
-          <strong>
-            {orders.filter(o => o.status === 'draft').length}
-          </strong>
+          <h3>Abiertas</h3>
+          <strong>{orders.filter((o) => o.status === 'draft').length}</strong>
         </article>
-
         <article className="stat-card">
-          <span>Finalizadas</span>
-          <strong>
-            {orders.filter(o => o.status === 'finalized').length}
-          </strong>
+          <h3>Finalizadas</h3>
+          <strong>{orders.filter((o) => o.status === 'finalized').length}</strong>
         </article>
       </section>
 
       <section className="orders-section">
-        <h2>Nueva orden de cargue</h2>
+        <h2>Crear orden de cargue</h2>
 
-        <form onSubmit={createOrder} className="order-form">
-          <label>Número de orden de cargue</label>
-          <input
-            name="order_number"
-            value={form.order_number}
-            onChange={updateForm}
-            required
-            placeholder="Ejemplo: OC-001"
-          />
+        <form className="order-form" onSubmit={createOrder}>
+          <label>
+            Número de orden
+            <input
+              value={form.order_number}
+              onChange={(e) => setForm({ ...form, order_number: e.target.value })}
+              required
+            />
+          </label>
 
-          <label>Fecha de cargue</label>
-          <input
-            type="date"
-            name="load_date"
-            value={form.load_date}
-            onChange={updateForm}
-            required
-          />
+          <label>
+            Fecha de cargue
+            <input
+              type="date"
+              value={form.load_date}
+              onChange={(e) => setForm({ ...form, load_date: e.target.value })}
+              required
+            />
+          </label>
 
-          <label>Placa del vehículo</label>
-          <input
-            name="plate"
-            value={form.plate}
-            onChange={updateForm}
-            required
-            placeholder="Ejemplo: ABC123"
-          />
+          <label>
+            Placa del vehículo
+            <input
+              value={form.plate}
+              onChange={(e) => setForm({ ...form, plate: e.target.value.toUpperCase() })}
+              required
+            />
+          </label>
 
-          <label>¿El vehículo está vacío?</label>
-          <select
-            name="vehicle_empty"
-            value={form.vehicle_empty}
-            onChange={updateForm}
-          >
-            <option value="true">Sí</option>
-            <option value="false">No</option>
-          </select>
+          <label>
+            ¿Vehículo vacío?
+            <select
+              value={String(form.vehicle_empty)}
+              onChange={(e) => setForm({ ...form, vehicle_empty: e.target.value === 'true' })}
+            >
+              <option value="true">Sí</option>
+              <option value="false">No</option>
+            </select>
+          </label>
 
-          <label>Observaciones</label>
-          <textarea
-            name="observations"
-            value={form.observations}
-            onChange={updateForm}
-            rows="3"
-            placeholder="Observaciones de la operación"
-          />
+          <label>
+            Observaciones
+            <textarea
+              value={form.observations}
+              onChange={(e) => setForm({ ...form, observations: e.target.value })}
+            />
+          </label>
 
-          <button type="submit" disabled={saving}>
-            {saving ? 'Guardando...' : 'Guardar orden de cargue'}
-          </button>
+          <button type="submit">Crear orden</button>
         </form>
       </section>
 
       <section className="orders-section">
-        <div className="section-heading">
-          <h2>Órdenes de cargue</h2>
-          <button type="button" onClick={loadOrders}>
-            Actualizar
-          </button>
-        </div>
+        <h2>Órdenes de cargue registradas</h2>
 
-        {loading ? (
-          <p>Cargando órdenes...</p>
-        ) : orders.length === 0 ? (
-          <p>Aún no hay órdenes registradas.</p>
+        {orders.length === 0 ? (
+          <p>No hay órdenes registradas.</p>
         ) : (
           <div className="table-container">
             <table>
@@ -383,24 +394,18 @@ export default function Dashboard({ user, profile }) {
                   <th>Acción</th>
                 </tr>
               </thead>
-
               <tbody>
-                {orders.map(order => (
+                {orders.map((order) => (
                   <tr key={order.id}>
                     <td>{order.order_number}</td>
                     <td>{order.load_date}</td>
                     <td>{order.plate}</td>
                     <td>
-                      {order.status === 'draft'
-                        ? 'Borrador'
-                        : 'Finalizada'}
+                      {order.status === 'finalized' ? 'Finalizada' : 'Abierta'}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        onClick={() => selectOrder(order)}
-                      >
-                        Ver fotografías
+                      <button type="button" onClick={() => selectOrder(order)}>
+                        Ver orden
                       </button>
                     </td>
                   </tr>
@@ -413,195 +418,110 @@ export default function Dashboard({ user, profile }) {
 
       {selectedOrder && (
         <section className="orders-section">
-          <h2>
-            Fotografías de la orden {selectedOrder.order_number}
-          </h2>
+          <h2>Orden {selectedOrder.order_number}</h2>
 
-          <p>
-            <strong>Placa:</strong> {selectedOrder.plate}
-          </p>
-
+          <p><strong>Placa:</strong> {selectedOrder.plate}</p>
+          <p><strong>Fecha:</strong> {selectedOrder.load_date}</p>
           <p>
             <strong>Estado:</strong>{' '}
-            {selectedOrder.status === 'draft'
-              ? 'En borrador'
-              : 'Finalizada'}
+            {selectedOrder.status === 'finalized' ? 'Finalizada' : 'Abierta'}
           </p>
 
-          {isLocked && (
+          {selectedOrder.status === 'finalized' && selectedOrder.finalized_at && (
             <p>
-              Esta orden está finalizada. Solo el administrador
-              puede modificarla.
+              <strong>Fecha y hora de finalización:</strong>{' '}
+              {new Date(selectedOrder.finalized_at).toLocaleString('es-CO')}
             </p>
           )}
 
-          <div className="stats-grid">
-            {PHOTO_TYPES.map(type => (
-              <article className="stat-card" key={type.value}>
-                <span>{type.label}</span>
-                <strong>{countPhotos(type.value)}</strong>
-              </article>
-            ))}
-          </div>
-
-          {!isLocked && (
-            <>
-              <h3>Agregar fotografías</h3>
-
-              <label>Selecciona la categoría</label>
-              <select
-                value={photoType}
-                onChange={e => setPhotoType(e.target.value)}
-                disabled={uploading}
-              >
-                {PHOTO_TYPES.map(type => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
-                  </option>
-                ))}
-              </select>
-
-              <div style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: '12px',
-                margin: '18px 0'
-              }}>
-                <label
-                  style={{
-                    background: '#123047',
-                    color: 'white',
-                    padding: '13px 18px',
-                    borderRadius: '8px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  📷 Tomar fotografía
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    multiple
-                    onChange={uploadPhotos}
-                    disabled={uploading}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-
-                <label
-                  style={{
-                    background: '#26734d',
-                    color: 'white',
-                    padding: '13px 18px',
-                    borderRadius: '8px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  🖼️ Seleccionar de galería
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    multiple
-                    onChange={uploadPhotos}
-                    disabled={uploading}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-              </div>
-
-              {uploading && (
-                <p>Subiendo fotografías. Por favor espera...</p>
-              )}
-
-              <p>
-                Puedes seleccionar una o varias fotografías.
-                Se conservará el archivo original, sin compresión.
-              </p>
-            </>
+          {isLocked && (
+            <div className="success-message">
+              Esta orden está finalizada y bloqueada para el inspector.
+            </div>
           )}
 
-          <div className="section-heading">
-            <h3>Fotografías registradas</h3>
-            <button
-              type="button"
-              onClick={() => loadPhotos(selectedOrder.id)}
-              disabled={loadingPhotos}
-            >
-              Actualizar fotos
-            </button>
-          </div>
+          <h3>Registro fotográfico</h3>
 
-          {loadingPhotos ? (
-            <p>Cargando fotografías...</p>
-          ) : photos.length === 0 ? (
-            <p>Esta orden todavía no tiene fotografías.</p>
-          ) : (
-            PHOTO_TYPES.map(type => {
-              const categoryPhotos = photos.filter(
-                photo => photo.photo_type === type.value
-              );
+          {PHOTO_TYPES.map((type) => {
+            const categoryPhotos = photos.filter(
+              (photo) => photo.photo_type === type.value
+            );
 
-              if (categoryPhotos.length === 0) return null;
+            return (
+              <div key={type.value} className="photo-category">
+                <h3>
+                  {type.label} ({categoryPhotos.length})
+                </h3>
 
-              return (
-                <div key={type.value} style={{ marginBottom: '25px' }}>
-                  <h3>{type.label}</h3>
+                {!isLocked && (
+                  <label className="photo-upload">
+                    Tomar fotografía o seleccionar de galería
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      capture="environment"
+                      multiple
+                      disabled={uploading}
+                      onChange={(e) => uploadPhotos(e, type.value)}
+                    />
+                  </label>
+                )}
 
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns:
-                      'repeat(auto-fill, minmax(160px, 1fr))',
-                    gap: '12px'
-                  }}>
-                    {categoryPhotos.map(photo => (
-                      <article
-                        key={photo.id}
-                        style={{
-                          border: '1px solid #ddd',
-                          borderRadius: '10px',
-                          padding: '8px',
-                          overflow: 'hidden'
-                        }}
-                      >
-                        {photoUrls[photo.id] ? (
-                          <a
-                            href={photoUrls[photo.id]}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <img
-                              src={photoUrls[photo.id]}
-                              alt={photo.original_filename || 'Fotografía'}
-                              style={{
-                                width: '100%',
-                                height: '150px',
-                                objectFit: 'cover',
-                                borderRadius: '6px'
-                              }}
-                            />
+                {categoryPhotos.length === 0 ? (
+                  <p>No hay fotografías en esta categoría.</p>
+                ) : (
+                  <div className="photo-grid">
+                    {categoryPhotos.map((photo) => (
+                      <figure key={photo.id}>
+                        {photo.imageUrl ? (
+                          <a href={photo.imageUrl} target="_blank" rel="noreferrer">
+                            <img src={photo.imageUrl} alt={type.label} />
                           </a>
                         ) : (
-                          <p>No fue posible mostrar la imagen.</p>
+                          <p>No fue posible mostrar esta fotografía.</p>
                         )}
-
-                        <p style={{
-                          fontSize: '12px',
-                          overflowWrap: 'anywhere'
-                        }}>
-                          {photo.original_filename}
-                        </p>
-
-                        <small>
-                          {photo.captured_at
-                            ? new Date(photo.captured_at).toLocaleString('es-CO')
-                            : ''}
-                        </small>
-                      </article>
+                        <figcaption>{photo.original_filename}</figcaption>
+                      </figure>
                     ))}
                   </div>
-                </div>
-              );
-            })
+                )}
+              </div>
+            );
+          })}
+
+          {uploading && <p>Subiendo fotografías...</p>}
+
+          {selectedOrder.status === 'draft' && (
+            <div className="finalize-section">
+              <h3>Requisitos para finalizar</h3>
+
+              {pendingCategories.length === 0 ? (
+                <p>Las tres categorías tienen fotografías. Puedes finalizar.</p>
+              ) : (
+                <>
+                  <p>Faltan fotografías en estas categorías:</p>
+                  <ul>
+                    {pendingCategories.map((item) => (
+                      <li key={item.value}>{item.label}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={finalizeOrder}
+                disabled={uploading}
+              >
+                Finalizar inspección
+              </button>
+            </div>
+          )}
+
+          {isAdmin && selectedOrder.status === 'finalized' && (
+            <button type="button" onClick={reopenOrder}>
+              Reabrir orden
+            </button>
           )}
 
           <button
@@ -609,18 +529,14 @@ export default function Dashboard({ user, profile }) {
             onClick={() => {
               setSelectedOrder(null);
               setPhotos([]);
-              setPhotoUrls({});
-              setMessage('');
               setError('');
+              setMessage('');
             }}
           >
-            Cerrar fotografías
+            Cerrar orden
           </button>
         </section>
       )}
-
-      {message && <p>{message}</p>}
-      {error && <p className="error-message">{error}</p>}
     </main>
   );
 }
